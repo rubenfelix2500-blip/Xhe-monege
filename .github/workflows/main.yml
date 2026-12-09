@@ -1,0 +1,48 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Abrir o motor e o jogo
+        run: |
+          MOTOR=""; JOGO=""
+          while IFS= read -r Z; do
+            L=$(unzip -Z1 "$Z")
+            if grep -q 'scripts/patch-android.js$' <<< "$L"; then MOTOR="$Z"
+            elif grep -qE '(^|/)game\.json$' <<< "$L"; then JOGO="$Z"; fi
+          done < <(ls -1 *.zip | sort -V)
+          if [ -z "$MOTOR" ]; then echo "::error::Falta o zip do motor (itsreal-vX.zip) na raiz do repositorio"; exit 1; fi
+          echo "Zip principal: $MOTOR"; echo "Zip de jogo separado: ${JOGO:-nenhum}"
+          mkdir -p /tmp/m /tmp/j build
+          unzip -qo "$MOTOR" -d /tmp/m
+          cp -r "$(dirname "$(find /tmp/m -name package.json -not -path '*/node_modules/*' | head -1)")"/. build/
+          if [ -n "$JOGO" ]; then
+            unzip -qo "$JOGO" -d /tmp/j
+            cp -r "$(dirname "$(find /tmp/j -name game.json | head -1)")"/. build/www/
+          fi
+      - name: Gerar APK
+        working-directory: build
+        run: |
+          npm install
+          npx cap add android
+          npx capacitor-assets generate --android || echo "icones ignorados"
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: build/android/app/build/outputs/apk/debug/*.apk
+          
